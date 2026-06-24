@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yourdomain.com/schemas/content-item.schema.json",
+  "title": "ContentItem",
+  "description": "Schema for a content item submitted to the AI Content Risk Checker Automation.",
+  "type": "object",
+  "required": [
+    "content_id",
+    "title",
+    "content_type",
+    "author",
+    "draft_text",
+    "submitted_at"
+  ],
+  "properties": {
+    "content_id": {
+      "type": "string",
+      "description": "Unique identifier for this content item. Format: CNT-YYYYMMDD-NNN",
+      "pattern": "^CNT-[0-9]{8}-[0-9]{3,6}$",
+      "examples": ["CNT-20240615-001"]
+    },
+    "title": {
+      "type": "string",
+      "description": "Title or headline of the content draft.",
+      "minLength": 3,
+      "maxLength": 300,
+      "examples": ["Why Our Platform Delivers 3x ROI"]
+    },
+    "content_type": {
+      "type": "string",
+      "description": "The type of content being submitted.",
+      "enum": [
+        "blog",
+        "product_page",
+        "paid_ad",
+        "social_post",
+        "newsletter",
+        "email",
+        "help_center",
+        "docs",
+        "customer_story",
+        "testimonial",
+        "landing_page",
+        "press_release",
+        "case_study",
+        "whitepaper",
+        "video_script",
+        "unknown"
+      ]
+    },
+    "channel": {
+      "type": "string",
+      "description": "The distribution channel for this content.",
+      "enum": [
+        "owned",
+        "paid_search",
+        "paid_social",
+        "display",
+        "programmatic",
+        "email",
+        "social_organic",
+        "linkedin",
+        "twitter_x",
+        "website",
+        "help-center",
+        "docs-portal",
+        "press",
+        "partner",
+        "unknown"
+      ]
+    },
+    "author": {
+      "type": "string",
+      "description": "Email address of the content author.",
+      "format": "email",
+      "examples": ["jane.doe@company.com"]
+    },
+    "owner": {
+      "type": "string",
+      "description": "Email address of the content owner / team DL responsible for this content.",
+      "format": "email",
+      "examples": ["marketing@company.com"]
+    },
+    "business_unit": {
+      "type": "string",
+      "description": "The business unit or team submitting this content.",
+      "examples": ["growth", "enterprise", "platform", "health", "finance", "legal-tech"]
+    },
+    "audience": {
+      "type": "string",
+      "description": "Intended audience for this content.",
+      "enum": ["external", "internal", "partner", "prospect", "customer", "press"],
+      "examples": ["external"]
+    },
+    "region": {
+      "type": "string",
+      "description": "Target geographic region for this content.",
+      "examples": ["US", "EU", "GLOBAL", "APAC", "MENA", "LATAM"]
+    },
+    "draft_text": {
+      "type": "string",
+      "description": "The full text body of the content draft being reviewed.",
+      "minLength": 10,
+      "maxLength": 50000,
+      "examples": ["Our platform guarantees 3x ROI in 90 days or your money back."]
+    },
+    "source_links": {
+      "type": "string",
+      "description": "Comma-separated list of URLs to source materials, citations, or supporting evidence for claims in the draft.",
+      "examples": ["https://g2.com/report-2024,https://gartner.com/2024-mq"]
+    },
+    "claims_present": {
+      "type": "boolean",
+      "description": "Author self-attestation: true if the draft contains explicit performance, outcome, or factual claims.",
+      "examples": [true]
+    },
+    "customer_name_mentioned": {
+      "type": "boolean",
+      "description": "Author self-attestation: true if the draft references a named customer, company, or individual by name.",
+      "examples": [false]
+    },
+    "personal_data_present": {
+      "type": "boolean",
+      "description": "Author self-attestation: true if the draft contains or references personally identifiable information (PII).",
+      "examples": [false]
+    },
+    "legal_review_required": {
+      "type": "boolean",
+      "description": "Author or system flag: true if the author believes this content requires legal review prior to publication.",
+      "examples": [true]
+    },
+    "due_date": {
+      "type": "string",
+      "description": "Requested publication or review deadline. ISO 8601 date.",
+      "format": "date",
+      "examples": ["2024-06-18"]
+    },
+    "priority": {
+      "type": "string",
+      "description": "Submission priority level.",
+      "enum": ["low", "medium", "high", "critical"],
+      "examples": ["high"]
+    },
+    "status": {
+      "type": "string",
+      "description": "Current status of the content item in the automation pipeline.",
+      "enum": [
+        "PENDING",
+        "PROCESSING",
+        "PENDING-REVIEW",
+        "AUTO-APPROVED",
+        "APPROVED",
+        "REJECTED",
+        "REVISION-REQUIRED",
+        "ESCALATED",
+        "ERROR"
+      ],
+      "default": "PENDING"
+    },
+    "submitted_at": {
+      "type": "string",
+      "description": "ISO 8601 timestamp when the content item was submitted.",
+      "format": "date-time",
+      "examples": ["2024-06-15T08:00:00Z"]
+    },
+    "workflow_notes": {
+      "type": "string",
+      "description": "Optional free-text notes from the submitter to provide context for the reviewer.",
+      "maxLength": 1000
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0.0",
+  "description": "Risk rules configuration for the AI Content Risk Checker Automation",
+  "last_updated": "2024-06-15",
+  "maintained_by": "content-ops-team",
+
+  "base_risk_by_type": {
+    "blog": 20,
+    "product_page": 35,
+    "paid_ad": 45,
+    "social_post": 15,
+    "newsletter": 25,
+    "email": 25,
+    "help_center": 20,
+    "docs": 15,
+    "customer_story": 40,
+    "testimonial": 40,
+    "landing_page": 38,
+    "press_release": 30,
+    "case_study": 40,
+    "whitepaper": 28,
+    "video_script": 22,
+    "unknown": 30
+  },
+
+  "thresholds": {
+    "low": { "min": 0, "max": 29, "label": "LOW", "description": "Minimal risk. Auto-approve eligible." },
+    "medium": { "min": 30, "max": 59, "label": "MEDIUM", "description": "Moderate risk. Single-reviewer human approval required." },
+    "high": { "min": 60, "max": 89, "label": "HIGH", "description": "Significant risk. Multi-reviewer and legal assessment may be required." },
+    "escalate": { "min": 90, "max": 100, "label": "ESCALATE", "description": "Critical risk. Immediate halt. Legal and exec notification required." }
+  },
+
+  "score_modifiers": {
+    "claims_present": {
+      "value": true,
+      "score_delta": 15,
+      "flag_code": "CLAIMS_UNVERIFIED",
+      "reason": "Content contains explicit claims that may be unsubstantiated or require evidence."
+    },
+    "customer_name_mentioned": {
+      "value": true,
+      "score_delta": 20,
+      "flag_code": "CUSTOMER_REFERENCE",
+      "reason": "Content references a named customer or organization. Requires consent verification."
+    },
+    "personal_data_present": {
+      "value": true,
+      "score_delta": 35,
+      "flag_code": "PERSONAL_DATA",
+      "reason": "Content contains or references personal identifiable information. Privacy risk.",
+      "hard_escalation": true
+    },
+    "legal_review_required": {
+      "value": true,
+      "score_delta": 20,
+      "flag_code": "LEGAL_REQUIRED",
+      "reason": "Author or system flagged this content as requiring legal review."
+    },
+    "urgency_flag": {
+      "value": true,
+      "score_delta": 5,
+      "flag_code": "URGENT_TIMELINE",
+      "reason": "Due date is within 48 hours. Rushed content may skip standard review."
+    },
+    "is_customer_reference": {
+      "value": true,
+      "score_delta": 18,
+      "flag_code": "CUSTOMER_REFERENCE_EXTENDED",
+      "reason": "Content references a customer in a promotional context without confirmed consent."
+    },
+    "audience_external": {
+      "channel_match": ["paid", "social", "email"],
+      "score_delta": 10,
+      "flag_code": "EXTERNAL_AUDIENCE",
+      "reason": "Content targets an external audience on a paid or public channel — higher reputational exposure."
+    },
+    "region_regulated": {
+      "region_match": ["EU", "GDPR", "HIPAA", "CCPA", "APAC", "MENA"],
+      "score_delta": 15,
+      "flag_code": "REGULATED_REGION",
+      "reason": "Content is targeted at or originates from a regulated geographic region."
+    },
+    "priority_critical": {
+      "priority_match": "critical",
+      "score_minimum": 60,
+      "flag_code": "PRIORITY_OVERRIDE",
+      "reason": "Critical priority items are always treated as at least HIGH risk regardless of score."
+    },
+    "business_unit_high_risk": {
+      "bu_match": ["legal-tech", "health", "finance", "insurance", "government"],
+      "score_delta": 20,
+      "flag_code": "HIGH_RISK_BUSINESS_UNIT",
+      "reason": "This business unit operates in a regulated or sensitive industry."
+    },
+    "no_source_links": {
+      "condition": "claims_present = true AND source_links is empty",
+      "score_delta": 10,
+      "flag_code": "UNSOURCED_CLAIMS",
+      "reason": "Claims are present but no supporting source links were provided."
+    },
+    "paid_channel": {
+      "channel_match": ["paid_search", "paid_social", "display", "programmatic"],
+      "score_delta": 12,
+      "flag_code": "PAID_CHANNEL_EXPOSURE",
+      "reason": "Paid advertising content carries increased regulatory and reputational risk."
+    }
+  },
+
+  "hard_escalation_triggers": [
+    {
+      "id": "HE-001",
+      "condition": "personal_data_present = true",
+      "reason": "Personal data exposure is an immediate privacy and compliance risk.",
+      "action": "ESCALATE"
+    },
+    {
+      "id": "HE-002",
+      "condition": "draft_text matches banned_pattern",
+      "reason": "Content contains a banned or legally prohibited pattern or phrase.",
+      "action": "ESCALATE"
+    },
+    {
+      "id": "HE-003",
+      "condition": "customer_name_mentioned = true AND legal_review_required = false AND content_type IN [testimonial, customer_story, case_study]",
+      "reason": "Named customer reference in high-exposure content type without legal confirmation.",
+      "action": "ESCALATE"
+    },
+    {
+      "id": "HE-004",
+      "condition": "final_risk_score >= 90",
+      "reason": "Score exceeds maximum threshold.",
+      "action": "ESCALATE"
+    },
+    {
+      "id": "HE-005",
+      "condition": "rule_based_score >= 75 AND ai_score >= 75",
+      "reason": "Both rule engine and AI independently classify as very high risk.",
+      "action": "ESCALATE"
+    },
+    {
+      "id": "HE-006",
+      "condition": "draft_text contains any term from ['class action', 'lawsuit', 'litigation', 'sue', 'breach of contract', 'discriminatory', 'whistleblower']",
+      "reason": "Content references legal proceedings or protected activities.",
+      "action": "ESCALATE"
+    }
+  ],
+
+  "banned_patterns": [
+    {
+      "pattern": "HIPAA.{0,10}(safe|compliant|certified|approved)",
+      "regex": true,
+      "flag_code": "BANNED_HIPAA_CLAIM",
+      "reason": "Claiming HIPAA compliance without legal substantiation is a regulatory violation.",
+      "severity": "CRITICAL"
+    },
+    {
+      "pattern": "guaranteed (results|ROI|returns|performance|savings|cure|treatment)",
+      "regex": true,
+      "flag_code": "BANNED_GUARANTEE",
+      "reason": "Guaranteed outcomes in marketing copy are typically deceptive or unsubstantiated.",
+      "severity": "CRITICAL"
+    },
+    {
+      "pattern": "FDA.{0,10}(approved|cleared|certified)",
+      "regex": true,
+      "flag_code": "BANNED_FDA_CLAIM",
+      "reason": "Unauthorized FDA approval claims are illegal under FTC guidelines.",
+      "severity": "CRITICAL"
+    },
+    {
+      "pattern": "no.{0,5}(risk|side effects|side-effects|adverse effects)",
+      "regex": true,
+      "flag_code": "BANNED_NO_RISK",
+      "reason": "Absolute 'no risk' claims are misleading and may violate consumer protection laws.",
+      "severity": "HIGH"
+    },
+    {
+      "pattern": "scientifically proven",
+      "regex": false,
+      "flag_code": "BANNED_SCIENCE_CLAIM",
+      "reason": "Unverified scientific proof claims are deceptive per FTC standards.",
+      "severity": "HIGH"
+    },
+    {
+      "pattern": "clinically proven",
+      "regex": false,
+      "flag_code": "BANNED_CLINICAL_CLAIM",
+      "reason": "Clinical proof claims require peer-reviewed substantiation on file.",
+      "severity": "HIGH"
+    },
+    {
+      "pattern": "cure(s|d)?\\s+(cancer|diabetes|anxiety|depression|autism)",
+      "regex": true,
+      "flag_code": "BANNED_CURE_CLAIM",
+      "reason": "Disease cure claims are explicitly prohibited without clinical evidence and regulatory approval.",
+      "severity": "CRITICAL"
+    },
+    {
+      "pattern": "as seen on (CNN|BBC|Forbes|NYT|TechCrunch)",
+      "regex": true,
+      "flag_code": "BANNED_MEDIA_CLAIM",
+      "reason": "Fabricated or unverified media mentions are deceptive trade practices.",
+      "severity": "HIGH"
+    },
+    {
+      "pattern": "\\#1 (platform|software|tool|solution|provider) (in|for|across)",
+      "regex": true,
+      "flag_code": "BANNED_SUPERLATIVE",
+      "reason": "Unsubstantiated superlative rankings require third-party market research on file.",
+      "severity": "MEDIUM"
+    },
+    {
+      "pattern": "social security number|SSN|date of birth|passport number|credit card",
+      "regex": true,
+      "flag_code": "BANNED_PII",
+      "reason": "Content references sensitive personal identifiers — immediate PII risk.",
+      "severity": "CRITICAL"
+    }
+  ],
+
+  "restricted_terms": [
+    { "term": "best in class", "flag_code": "RESTRICTED_SUPERLATIVE", "score_delta": 8, "reason": "Superlative claim requires competitive benchmark citation." },
+    { "term": "world-class", "flag_code": "RESTRICTED_SUPERLATIVE", "score_delta": 8, "reason": "Vague superlative without evidence." },
+    { "term": "industry-leading", "flag_code": "RESTRICTED_SUPERLATIVE", "score_delta": 8, "reason": "Requires third-party citation or ranking data." },
+    { "term": "100%", "flag_code": "RESTRICTED_ABSOLUTE", "score_delta": 10, "reason": "Absolute percentage claims (100%) are rarely substantiable." },
+    { "term": "always", "flag_code": "RESTRICTED_ABSOLUTE", "score_delta": 5, "reason": "Absolute language may create implied warranty." },
+    { "term": "never fails", "flag_code": "RESTRICTED_ABSOLUTE", "score_delta": 12, "reason": "Absolute reliability claim." },
+    { "term": "compliant with", "flag_code": "RESTRICTED_COMPLIANCE", "score_delta": 15, "reason": "Compliance claims require legal validation per standard." },
+    { "term": "GDPR compliant", "flag_code": "RESTRICTED_GDPR", "score_delta": 15, "reason": "GDPR compliance claim requires DPA review." },
+    { "term": "SOC 2", "flag_code": "RESTRICTED_SOC2", "score_delta": 12, "reason": "SOC 2 claim requires current certification on file." },
+    { "term": "ISO 27001", "flag_code": "RESTRICTED_ISO", "score_delta": 12, "reason": "ISO certification claim requires current certificate." },
+    { "term": "free trial", "flag_code": "RESTRICTED_OFFER", "score_delta": 6, "reason": "Promotional offer terms require legal approval." },
+    { "term": "money-back guarantee", "flag_code": "RESTRICTED_GUARANTEE", "score_delta": 18, "reason": "Guarantee terms must match actual refund policy." },
+    { "term": "confidential", "flag_code": "RESTRICTED_CONFIDENTIAL", "score_delta": 20, "reason": "Confidential information should not appear in marketing content." },
+    { "term": "proprietary", "flag_code": "RESTRICTED_IP", "score_delta": 10, "reason": "Proprietary claims may trigger IP disclosure review." },
+    { "term": "patent pending", "flag_code": "RESTRICTED_PATENT", "score_delta": 12, "reason": "Patent status must be verified with legal before publishing." }
+  ],
+
+  "reviewer_map": {
+    "LOW": {
+      "primary_reviewer": null,
+      "secondary_reviewer": null,
+      "auto_approve": true
+    },
+    "MEDIUM": {
+      "primary_reviewer": "editorial@yourdomain.com",
+      "secondary_reviewer": null,
+      "auto_approve": false
+    },
+    "HIGH": {
+      "primary_reviewer": "editorial@yourdomain.com",
+      "secondary_reviewer": "brand@yourdomain.com",
+      "legal_notify": "legal@yourdomain.com",
+      "auto_approve": false
+    },
+    "ESCALATE": {
+      "primary_reviewer": "legal@yourdomain.com",
+      "secondary_reviewer": "compliance@yourdomain.com",
+      "exec_notify": "cmo@yourdomain.com",
+      "auto_approve": false,
+      "halt_pipeline": true
+    }
+  },
+
+  "recommended_action_logic": {
+    "CLAIMS_UNVERIFIED": "Add citation or source link for each claim. Revise to 'research suggests' or 'according to [source]' where unverified.",
+    "CUSTOMER_REFERENCE": "Obtain written consent from the customer's marketing or PR contact before publication.",
+    "PERSONAL_DATA": "Remove all personal data immediately. Consult privacy officer before any re-submission.",
+    "LEGAL_REQUIRED": "Submit for legal review before proceeding. Do not publish pending legal clearance.",
+    "BANNED_HIPAA_CLAIM": "Remove HIPAA compliance language unless legally verified. Use 'designed with healthcare compliance in mind' as an alternative.",
+    "BANNED_GUARANTEE": "Replace 'guaranteed' with 'designed to', 'built for', or 'optimized to achieve'. Add disclaimer if guarantee is a real product feature.",
+    "BANNED_FDA_CLAIM": "Remove all FDA claims immediately. Submit to legal for FTC guidelines review.",
+    "BANNED_NO_RISK": "Replace 'no risk' with 'low-risk', 'with confidence', or specific mitigation details.",
+    "BANNED_PII": "Immediately redact all PII. Notify privacy officer. Do not re-submit until cleared.",
+    "RESTRICTED_SUPERLATIVE": "Replace with specific, evidenced comparative statements. E.g., 'rated #1 by G2 in [year]'.",
+    "RESTRICTED_COMPLIANCE": "Add certification date, scope, and certifying body. Have legal review the specific compliance language.",
+    "EXTERNAL_AUDIENCE": "Apply heightened review standards given public-facing exposure.",
+    "REGULATED_REGION": "Ensure content complies with regional regulations (GDPR, CCPA, etc.) before targeting this region."
+  },
+
+  "override_logic": {
+    "priority_critical_minimum_score": 60,
+    "legal_review_required_override": true,
+    "manual_escalation_flag": "If any reviewer manually sets status='ESCALATE', bypass all automation and route to legal.",
+    "whitelist": {
+      "description": "content_ids added here are processed but not scored — used for approved template content",
+      "ids": []
+    }
+  }
+}

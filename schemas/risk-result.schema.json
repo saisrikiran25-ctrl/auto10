@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yourdomain.com/schemas/risk-result.schema.json",
+  "title": "RiskResult",
+  "description": "Schema for the risk analysis result output from the AI Content Risk Checker Automation.",
+  "type": "object",
+  "required": [
+    "content_id",
+    "normalized_content_type",
+    "rule_based_score",
+    "final_risk_score",
+    "risk_level",
+    "risk_flags",
+    "required_reviewers",
+    "decision",
+    "approval_status",
+    "processed_at"
+  ],
+  "properties": {
+    "content_id": {
+      "type": "string",
+      "description": "The unique content item identifier from the input.",
+      "examples": ["CNT-20240615-001"]
+    },
+    "normalized_content_type": {
+      "type": "string",
+      "description": "Content type after normalization by the pipeline.",
+      "enum": [
+        "blog",
+        "product_page",
+        "paid_ad",
+        "social_post",
+        "newsletter",
+        "email",
+        "help_center",
+        "docs",
+        "customer_story",
+        "testimonial",
+        "landing_page",
+        "press_release",
+        "case_study",
+        "whitepaper",
+        "video_script",
+        "unknown"
+      ]
+    },
+    "rule_based_score": {
+      "type": "number",
+      "description": "Risk score computed by the rules engine (0–100). Based on base_risk_by_type + signal modifiers.",
+      "minimum": 0,
+      "maximum": 100,
+      "examples": [72]
+    },
+    "ai_score": {
+      "type": ["number", "null"],
+      "description": "Risk score assigned by the AI model (0–100). Null if the AI call failed.",
+      "minimum": 0,
+      "maximum": 100,
+      "examples": [68]
+    },
+    "final_risk_score": {
+      "type": "number",
+      "description": "Consolidated final risk score. Computed as 50/50 blend of rule_based_score and ai_score, or rule_based_score only if ai_score is null.",
+      "minimum": 0,
+      "maximum": 100,
+      "examples": [70]
+    },
+    "risk_level": {
+      "type": "string",
+      "description": "Categorical risk level derived from final_risk_score and hard escalation triggers.",
+      "enum": ["LOW", "MEDIUM", "HIGH", "ESCALATE"]
+    },
+    "risk_flags": {
+      "type": "array",
+      "description": "Array of risk flags from both the rules engine and AI analysis.",
+      "items": {
+        "type": "object",
+        "required": ["flag_code", "source", "severity"],
+        "properties": {
+          "flag_code": {
+            "type": "string",
+            "description": "Unique flag code from risk-rules.json or AI analysis.",
+            "examples": ["BANNED_GUARANTEE", "CUSTOMER_REFERENCE"]
+          },
+          "source": {
+            "type": "string",
+            "description": "Origin of this flag.",
+            "enum": ["rules_engine", "ai_analysis", "manual"]
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Human-readable explanation for this flag.",
+            "examples": ["Guarantee claim detected: 'guaranteed 3x ROI'. Absolute outcome guarantees require legal sign-off."]
+          },
+          "evidence": {
+            "type": "string",
+            "description": "Exact quoted passage from the draft that triggered this flag.",
+            "examples": ["our platform guarantees 3x ROI in 90 days"]
+          }
+        }
+      }
+    },
+    "required_reviewers": {
+      "type": "array",
+      "description": "List of required reviewer email addresses based on routing matrix lookup.",
+      "items": {
+        "type": "string",
+        "format": "email"
+      },
+      "examples": [["editorial@yourdomain.com", "brand@yourdomain.com"]]
+    },
+    "decision": {
+      "type": ["string", "null"],
+      "description": "Human reviewer's decision. Null while pending.",
+      "enum": ["APPROVE", "REJECT", "REVISE", "ESCALATE", null]
+    },
+    "recommended_actions": {
+      "type": "array",
+      "description": "Specific recommended actions for the author or reviewer, derived from risk flags.",
+      "items": {
+        "type": "string"
+      },
+      "examples": [
+        ["Add citation or source link for the 3x ROI claim.", "Replace 'guaranteed' with 'designed to deliver'."]
+      ]
+    },
+    "rewrite_suggestions": {
+      "type": ["string", "null"],
+      "description": "JSON string of rewrite suggestions from the AI rewrite prompt. Populated only after reviewer decision = REVISE.",
+      "examples": [null]
+    },
+    "escalation_required": {
+      "type": "boolean",
+      "description": "True if the item has been escalated to legal/exec team.",
+      "examples": [false]
+    },
+    "incident_logged": {
+      "type": "boolean",
+      "description": "True if an incident log row has been created for this item.",
+      "examples": [false]
+    },
+    "approval_status": {
+      "type": "string",
+      "description": "Approval workflow status.",
+      "enum": ["PENDING", "APPROVED", "REJECTED", "ESCALATED", "ERROR"],
+      "examples": ["PENDING"]
+    },
+    "hard_escalation_triggered": {
+      "type": "boolean",
+      "description": "True if a hard escalation condition from risk-rules.json was triggered, bypassing the score threshold.",
+      "examples": [false]
+    },
+    "ai_error": {
+      "type": "boolean",
+      "description": "True if the AI analysis call failed and rule-based scoring was used exclusively.",
+      "default": false
+    },
+    "ai_confidence": {
+      "type": ["string", "null"],
+      "description": "Overall confidence level reported by the AI model.",
+      "enum": ["HIGH", "MEDIUM", "LOW", null]
+    },
+    "sla_hours": {
+      "type": "number",
+      "description": "SLA in hours for reviewer response, from the routing matrix.",
+      "examples": [8]
+    },
+    "review_deadline": {
+      "type": ["string", "null"],
+      "description": "Computed deadline ISO 8601 timestamp for reviewer response.",
+      "format": "date-time",
+      "examples": ["2024-06-15T16:00:00Z"]
+    },
+    "sla_met": {
+      "type": ["boolean", "null"],
+      "description": "Whether the reviewer responded within the SLA window. Null while pending.",
+      "examples": [null]
+    },
+    "processed_at": {
+      "type": "string",
+      "description": "ISO 8601 timestamp when the risk analysis was completed.",
+      "format": "date-time",
+      "examples": ["2024-06-15T09:12:00Z"]
+    },
+    "workflow_version": {
+      "type": "string",
+      "description": "Version of the automation workflow that processed this item.",
+      "examples": ["1.0.0"]
+    }
+  },
+  "additionalProperties": false
+}

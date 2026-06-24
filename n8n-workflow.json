@@ -1,0 +1,751 @@
+{
+  "name": "AI Content Risk Checker — v1.0.0",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "node-001",
+      "name": "TRIGGER: Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [80, 300],
+      "notes": "Use this trigger for development and QA testing. Swap to Google Sheets Trigger node for production."
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "sheetId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Submissions",
+          "mode": "name"
+        },
+        "options": {
+          "startIndex": 2
+        }
+      },
+      "id": "node-002",
+      "name": "TRIGGER: Google Sheets — New Row",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 4,
+      "position": [80, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth"
+        }
+      },
+      "notes": "PRODUCTION TRIGGER. Polls the Submissions tab every 60 seconds for new rows with blank status."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// STAGE 2 & 3: NORMALIZE PAYLOAD + VALIDATE REQUIRED FIELDS\n// ============================================================\nconst item = $input.first().json;\n\n// Helper functions\nconst trim = (v) => (typeof v === 'string' ? v.trim() : v);\nconst lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v);\nconst toBool = (v) => {\n  if (typeof v === 'boolean') return v;\n  if (typeof v === 'string') return ['true','yes','1','TRUE','YES'].includes(v.trim());\n  return false;\n};\nconst now = () => new Date().toISOString();\nconst genId = () => {\n  const d = new Date();\n  const pad = (n) => String(n).padStart(2,'0');\n  return `CNT-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${String(Date.now()).slice(-5)}`;\n};\n\n// --- NORMALIZE ---\nconst normalized = {\n  content_id: trim(item.content_id) || genId(),\n  title: trim(item.title) || '',\n  content_type: lower(item.content_type) || 'unknown',\n  channel: lower(item.channel) || 'unknown',\n  author: lower(trim(item.author)) || '',\n  owner: lower(trim(item.owner)) || '',\n  business_unit: lower(trim(item.business_unit)) || 'unknown',\n  audience: lower(trim(item.audience)) || 'external',\n  region: trim(item.region) || 'GLOBAL',\n  draft_text: trim(item.draft_text)?.substring(0, 8000) || '',\n  source_links: trim(item.source_links) || '',\n  claims_present: toBool(item.claims_present),\n  customer_name_mentioned: toBool(item.customer_name_mentioned),\n  personal_data_present: toBool(item.personal_data_present),\n  legal_review_required: toBool(item.legal_review_required),\n  due_date: trim(item.due_date) || '',\n  priority: lower(item.priority) || 'medium',\n  status: trim(item.status) || 'PENDING',\n  submitted_at: trim(item.submitted_at) || now(),\n  workflow_notes: trim(item.workflow_notes) || '',\n  processing_version: '1.0.0',\n  enriched_at: now()\n};\n\n// Content type mapping\nconst typeMap = {\n  'blog post': 'blog', 'blog article': 'blog',\n  'product page': 'product_page', 'product copy': 'product_page',\n  'paid ad': 'paid_ad', 'ad copy': 'paid_ad', 'google ad': 'paid_ad',\n  'social': 'social_post', 'social media': 'social_post', 'post': 'social_post',\n  'email newsletter': 'newsletter', 'email blast': 'newsletter',\n  'help article': 'help_center', 'help doc': 'help_center', 'support article': 'help_center',\n  'documentation': 'docs', 'technical doc': 'docs',\n  'customer success story': 'customer_story', 'success story': 'customer_story',\n  'quote': 'testimonial', 'customer quote': 'testimonial',\n  'lp': 'landing_page',\n  'pr': 'press_release', 'press': 'press_release'\n};\nif (typeMap[normalized.content_type]) {\n  normalized.content_type = typeMap[normalized.content_type];\n}\n\n// Enrich\nnormalized.content_word_count = normalized.draft_text.split(/\\s+/).filter(Boolean).length;\nnormalized.is_customer_reference = normalized.customer_name_mentioned || \n  /customer|client|case study|story/i.test(normalized.title);\nnormalized.urgency_flag = normalized.due_date \n  ? (new Date(normalized.due_date) - new Date()) < (48 * 3600 * 1000) \n  : false;\nconst highRiskBUs = ['legal-tech', 'health', 'finance', 'insurance', 'government'];\nnormalized.is_high_risk_bu = highRiskBUs.includes(normalized.business_unit);\nconst paidChannels = ['paid_search', 'paid_social', 'display', 'programmatic'];\nnormalized.is_paid_channel = paidChannels.includes(normalized.channel);\nconst regulatedRegions = ['EU', 'GDPR', 'HIPAA', 'CCPA', 'APAC', 'MENA'];\nnormalized.is_regulated_region = regulatedRegions.includes(normalized.region.toUpperCase());\n\n// --- VALIDATE ---\nconst requiredFields = ['content_id', 'title', 'content_type', 'draft_text', 'author', 'submitted_at'];\nconst missingFields = requiredFields.filter(f => !normalized[f] || normalized[f].length < 1);\n\nif (missingFields.length > 0) {\n  normalized.validation_error = true;\n  normalized.error_reason = `Missing required fields: ${missingFields.join(', ')}`;\n} else {\n  normalized.validation_error = false;\n  normalized.error_reason = '';\n}\n\nreturn { json: normalized };"
+      },
+      "id": "node-003",
+      "name": "NORMALIZE + VALIDATE: Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 400],
+      "notes": "Stages 2, 3, 4: Normalize all fields, validate required fields, enrich metadata."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-validation",
+              "leftValue": "={{ $json.validation_error }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-004",
+      "name": "IF: Validation Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [560, 400],
+      "notes": "Routes to error branch if required fields are missing."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// STAGE 5: RULE-BASED RISK SCORING\n// ============================================================\nconst item = $input.first().json;\n\n// Base risk by content type\nconst baseRisk = {\n  'blog': 20, 'product_page': 35, 'paid_ad': 45, 'social_post': 15,\n  'newsletter': 25, 'email': 25, 'help_center': 20, 'docs': 15,\n  'customer_story': 40, 'testimonial': 40, 'landing_page': 38,\n  'press_release': 30, 'case_study': 40, 'whitepaper': 28,\n  'video_script': 22, 'unknown': 30\n};\n\nlet score = baseRisk[item.content_type] || 30;\nconst risk_flags = [];\nconst banned_matches = [];\nlet hard_escalation = false;\n\n// Apply modifiers\nif (item.claims_present) {\n  score += 15;\n  risk_flags.push({ flag_code: 'CLAIMS_UNVERIFIED', source: 'rules_engine', severity: 'MEDIUM', reason: 'Content contains explicit claims that may be unsubstantiated.', evidence: '' });\n}\nif (item.customer_name_mentioned) {\n  score += 20;\n  risk_flags.push({ flag_code: 'CUSTOMER_REFERENCE', source: 'rules_engine', severity: 'HIGH', reason: 'Named customer reference requires consent verification.', evidence: '' });\n}\nif (item.personal_data_present) {\n  score += 35;\n  hard_escalation = true;\n  risk_flags.push({ flag_code: 'PERSONAL_DATA', source: 'rules_engine', severity: 'CRITICAL', reason: 'Content contains or references PII. Privacy risk.', evidence: '' });\n}\nif (item.legal_review_required) {\n  score += 20;\n  risk_flags.push({ flag_code: 'LEGAL_REQUIRED', source: 'rules_engine', severity: 'HIGH', reason: 'Author flagged legal review as required.', evidence: '' });\n}\nif (item.urgency_flag) {\n  score += 5;\n  risk_flags.push({ flag_code: 'URGENT_TIMELINE', source: 'rules_engine', severity: 'LOW', reason: 'Due date is within 48 hours.', evidence: '' });\n}\nif (item.is_customer_reference && !item.customer_name_mentioned) {\n  score += 10;\n  risk_flags.push({ flag_code: 'IMPLICIT_CUSTOMER_REFERENCE', source: 'rules_engine', severity: 'MEDIUM', reason: 'Title or context implies customer reference.', evidence: '' });\n}\nif (item.is_high_risk_bu) {\n  score += 20;\n  risk_flags.push({ flag_code: 'HIGH_RISK_BUSINESS_UNIT', source: 'rules_engine', severity: 'HIGH', reason: 'Business unit operates in a regulated or sensitive industry.', evidence: '' });\n}\nif (item.is_paid_channel) {\n  score += 12;\n  risk_flags.push({ flag_code: 'PAID_CHANNEL_EXPOSURE', source: 'rules_engine', severity: 'MEDIUM', reason: 'Paid advertising content carries elevated risk.', evidence: '' });\n}\nif (item.is_regulated_region) {\n  score += 15;\n  risk_flags.push({ flag_code: 'REGULATED_REGION', source: 'rules_engine', severity: 'MEDIUM', reason: 'Content targets a regulated geographic region.', evidence: '' });\n}\nif (item.claims_present && !item.source_links) {\n  score += 10;\n  risk_flags.push({ flag_code: 'UNSOURCED_CLAIMS', source: 'rules_engine', severity: 'MEDIUM', reason: 'Claims present but no source links provided.', evidence: '' });\n}\n\n// Priority override\nif (item.priority === 'critical' && score < 60) {\n  score = 60;\n  risk_flags.push({ flag_code: 'PRIORITY_OVERRIDE', source: 'rules_engine', severity: 'MEDIUM', reason: 'Critical priority enforces minimum HIGH risk threshold.', evidence: '' });\n}\n\n// Banned patterns check\nconst bannedPatterns = [\n  { pattern: /HIPAA.{0,10}(safe|compliant|certified|approved)/i, code: 'BANNED_HIPAA_CLAIM', severity: 'CRITICAL', reason: 'Unauthorized HIPAA compliance claim.' },\n  { pattern: /guaranteed (results|ROI|returns|performance|savings)/i, code: 'BANNED_GUARANTEE', severity: 'CRITICAL', reason: 'Guaranteed outcomes in marketing copy.' },\n  { pattern: /FDA.{0,10}(approved|cleared|certified)/i, code: 'BANNED_FDA_CLAIM', severity: 'CRITICAL', reason: 'Unauthorized FDA approval claim.' },\n  { pattern: /no.{0,5}(risk|side effects|adverse effects)/i, code: 'BANNED_NO_RISK', severity: 'HIGH', reason: 'Absolute no-risk claim.' },\n  { pattern: /scientifically proven/i, code: 'BANNED_SCIENCE_CLAIM', severity: 'HIGH', reason: 'Unverified scientific proof claim.' },\n  { pattern: /clinically proven/i, code: 'BANNED_CLINICAL_CLAIM', severity: 'HIGH', reason: 'Unverified clinical proof claim.' },\n  { pattern: /social security number|SSN|credit card/i, code: 'BANNED_PII', severity: 'CRITICAL', reason: 'PII identifiers detected in content.' },\n  { pattern: /(class action|lawsuit|litigation|whistleblower)/i, code: 'BANNED_LEGAL_REFERENCE', severity: 'CRITICAL', reason: 'Legal proceedings reference detected.' }\n];\n\nconst draftLower = item.draft_text || '';\nfor (const bp of bannedPatterns) {\n  const match = draftLower.match(bp.pattern);\n  if (match) {\n    hard_escalation = true;\n    banned_matches.push(bp.code);\n    risk_flags.push({ flag_code: bp.code, source: 'rules_engine', severity: bp.severity, reason: bp.reason, evidence: match[0] });\n    if (bp.severity === 'CRITICAL') score += 25;\n    else score += 15;\n  }\n}\n\n// Restricted terms\nconst restrictedTerms = [\n  { term: 'best in class', code: 'RESTRICTED_SUPERLATIVE', delta: 8, severity: 'LOW', reason: 'Superlative claim requires citation.' },\n  { term: 'world-class', code: 'RESTRICTED_SUPERLATIVE', delta: 8, severity: 'LOW', reason: 'Vague superlative without evidence.' },\n  { term: 'industry-leading', code: 'RESTRICTED_SUPERLATIVE', delta: 8, severity: 'LOW', reason: 'Requires third-party citation.' },\n  { term: 'compliant with', code: 'RESTRICTED_COMPLIANCE', delta: 15, severity: 'MEDIUM', reason: 'Compliance claim requires legal validation.' },\n  { term: 'GDPR compliant', code: 'RESTRICTED_GDPR', delta: 15, severity: 'MEDIUM', reason: 'GDPR compliance claim requires DPA review.' },\n  { term: 'SOC 2', code: 'RESTRICTED_SOC2', delta: 12, severity: 'MEDIUM', reason: 'SOC 2 claim requires current certification.' },\n  { term: 'money-back guarantee', code: 'RESTRICTED_GUARANTEE', delta: 18, severity: 'HIGH', reason: 'Guarantee terms must match actual refund policy.' },\n  { term: 'confidential', code: 'RESTRICTED_CONFIDENTIAL', delta: 20, severity: 'HIGH', reason: 'Confidential information in marketing content.' },\n  { term: '#1 platform', code: 'RESTRICTED_SUPERLATIVE', delta: 8, severity: 'MEDIUM', reason: 'Unsubstantiated ranking claim.' },\n  { term: '100%', code: 'RESTRICTED_ABSOLUTE', delta: 10, severity: 'MEDIUM', reason: 'Absolute percentage claims require justification.' }\n];\n\nfor (const rt of restrictedTerms) {\n  if (draftLower.toLowerCase().includes(rt.term.toLowerCase())) {\n    score += rt.delta;\n    // Avoid duplicate flag codes\n    if (!risk_flags.find(f => f.flag_code === rt.code)) {\n      risk_flags.push({ flag_code: rt.code, source: 'rules_engine', severity: rt.severity, reason: rt.reason, evidence: rt.term });\n    }\n  }\n}\n\n// Hard escalation: customer story without legal review\nif (['testimonial','customer_story','case_study'].includes(item.content_type) &&\n    item.customer_name_mentioned && !item.legal_review_required) {\n  hard_escalation = true;\n  risk_flags.push({ flag_code: 'ESCALATE_CUSTOMER_NO_LEGAL', source: 'rules_engine', severity: 'CRITICAL', reason: 'Named customer in high-exposure content type without legal confirmation.', evidence: '' });\n}\n\n// Cap score\nscore = Math.min(100, score);\n\nreturn {\n  json: {\n    ...item,\n    rule_based_score: score,\n    risk_flags,\n    banned_pattern_matches: banned_matches,\n    hard_escalation_triggered: hard_escalation\n  }\n};"
+      },
+      "id": "node-005",
+      "name": "SCORE: Rule-Based Risk Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 300],
+      "notes": "Stage 5: Applies base scores, signal modifiers, banned pattern detection, and hard escalation logic."
+    },
+    {
+      "parameters": {
+        "authentication": "apiKey",
+        "resource": "chat",
+        "operation": "message",
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-2024-08-06",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "={{ $('TRIGGER: Manual Test').first().json['ai_system_prompt'] || 'You are a content risk analyst. Analyze the provided content and return a structured JSON risk assessment.' }}"
+            },
+            {
+              "role": "user",
+              "content": "={{\n  JSON.stringify({\n    content_id: $json.content_id,\n    content_type: $json.content_type,\n    title: $json.title,\n    draft_text: $json.draft_text,\n    claims_present: $json.claims_present,\n    customer_name_mentioned: $json.customer_name_mentioned,\n    personal_data_present: $json.personal_data_present,\n    audience: $json.audience,\n    region: $json.region\n  })\n}}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.1,
+          "maxTokens": 1500,
+          "responseFormat": "json_object"
+        }
+      },
+      "id": "node-006",
+      "name": "AI: Risk Analysis (GPT-4o)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1040, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      },
+      "notes": "Stage 6: Calls GPT-4o with the ai-risk-analysis.txt system prompt. Returns structured JSON risk findings. Configure system prompt via n8n credential or hardcode from prompts/ai-risk-analysis.txt."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// AI ERROR HANDLING — Parse AI response or set error fallback\n// ============================================================\nconst ruleData = $('SCORE: Rule-Based Risk Engine').first().json;\nlet aiData = {};\nlet ai_error = false;\n\ntry {\n  const rawResponse = $input.first().json;\n  // n8n OpenAI node returns message content\n  const content = rawResponse?.message?.content || rawResponse?.choices?.[0]?.message?.content || '';\n  aiData = typeof content === 'string' ? JSON.parse(content) : content;\n  if (!aiData.ai_score && aiData.ai_score !== 0) throw new Error('Missing ai_score');\n} catch (e) {\n  ai_error = true;\n  aiData = { ai_score: null, ai_risk_flags: [], ai_confidence: 'LOW', escalation_recommended: false };\n}\n\nreturn {\n  json: {\n    ...ruleData,\n    ai_score: aiData.ai_score ?? null,\n    ai_risk_flags: aiData.ai_risk_flags || [],\n    ai_findings: aiData.findings || {},\n    ai_confidence: aiData.overall_confidence || 'LOW',\n    ai_uncertainty_note: aiData.overall_uncertainty_note || '',\n    ai_escalation_recommended: aiData.escalation_recommended || false,\n    ai_recommended_actions: aiData.recommended_actions || [],\n    ai_error\n  }\n};"
+      },
+      "id": "node-007",
+      "name": "PARSE: AI Response + Error Handling",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1280, 300],
+      "notes": "Parses the AI JSON response. Sets ai_error=true if parsing fails or score is missing."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// STAGE 7: RISK CONSOLIDATION\n// ============================================================\nconst item = $input.first().json;\n\nlet finalScore;\nif (item.ai_error || item.ai_score === null) {\n  finalScore = item.rule_based_score;\n} else {\n  finalScore = (item.rule_based_score * 0.5) + (item.ai_score * 0.5);\n}\nfinalScore = Math.min(100, Math.round(finalScore * 10) / 10);\n\n// Hard escalation overrides everything\nlet riskLevel;\nif (item.hard_escalation_triggered || item.ai_escalation_recommended) {\n  riskLevel = 'ESCALATE';\n  finalScore = Math.max(finalScore, 90);\n} else if (finalScore >= 90) riskLevel = 'ESCALATE';\nelse if (finalScore >= 60) riskLevel = 'HIGH';\nelse if (finalScore >= 30) riskLevel = 'MEDIUM';\nelse riskLevel = 'LOW';\n\n// Merge and deduplicate flags\nconst allFlags = [...(item.risk_flags || [])];\nfor (const aiFlag of (item.ai_risk_flags || [])) {\n  if (!allFlags.find(f => f.flag_code === aiFlag)) {\n    allFlags.push({ flag_code: aiFlag, source: 'ai_analysis', severity: 'MEDIUM', reason: 'Detected by AI analysis.', evidence: '' });\n  }\n}\n\n// Recommended actions from rules\nconst actionMap = {\n  'CLAIMS_UNVERIFIED': 'Add citation or source link for each claim. Revise to attributed language.',\n  'CUSTOMER_REFERENCE': 'Obtain written consent from the customer before publication.',\n  'PERSONAL_DATA': 'Remove all personal data immediately. Notify privacy officer.',\n  'LEGAL_REQUIRED': 'Submit for legal review before proceeding.',\n  'BANNED_HIPAA_CLAIM': 'Remove HIPAA compliance language. Use approved alternative phrasing.',\n  'BANNED_GUARANTEE': \"Replace 'guaranteed' with 'designed to deliver' or 'built for'.\",\n  'BANNED_FDA_CLAIM': 'Remove all FDA claims. Submit to legal for FTC guidelines review.',\n  'BANNED_PII': 'Immediately redact all PII. Notify privacy officer.',\n  'BANNED_LEGAL_REFERENCE': 'Remove references to legal proceedings. Consult legal team.',\n  'RESTRICTED_SUPERLATIVE': 'Replace superlatives with evidence-backed comparative statements.',\n  'RESTRICTED_COMPLIANCE': 'Add certification date, scope, and certifying body.',\n  'UNSOURCED_CLAIMS': 'Add source citations for all claims.',\n  'HIGH_RISK_BUSINESS_UNIT': 'Apply enhanced review standards for this business unit.',\n  'REGULATED_REGION': 'Ensure regional regulatory compliance before targeting this region.',\n  'PAID_CHANNEL_EXPOSURE': 'Apply paid advertising content standards and legal review.'\n};\n\nconst recommendedActions = [...new Set(\n  allFlags.map(f => actionMap[f.flag_code]).filter(Boolean)\n)];\n\nconst processedAt = new Date().toISOString();\n\nreturn {\n  json: {\n    ...item,\n    final_risk_score: finalScore,\n    risk_level: riskLevel,\n    risk_flags: allFlags,\n    recommended_actions: recommendedActions,\n    escalation_required: riskLevel === 'ESCALATE',\n    incident_logged: false,\n    approval_status: 'PENDING',\n    decision: null,\n    rewrite_suggestions: null,\n    processed_at: processedAt,\n    workflow_version: '1.0.0'\n  }\n};"
+      },
+      "id": "node-008",
+      "name": "CONSOLIDATE: Final Risk Score + Level",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1520, 300],
+      "notes": "Stage 7: Blends rule and AI scores. Applies threshold mapping. Merges flags. Sets final risk_level."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// STAGE 8: ROUTING — Lookup review-routing-matrix\n// (Inline matrix — in production, load from Google Sheets or config)\n// ============================================================\nconst item = $input.first().json;\n\nconst matrix = {\n  'blog|LOW': { primary: 'auto-approve', secondary: null, legal: false, brand: false, sla: 0, channel: 'auto', escalation: 'editorial@yourdomain.com' },\n  'blog|MEDIUM': { primary: 'editorial@yourdomain.com', secondary: null, legal: false, brand: false, sla: 24, channel: 'slack-email', escalation: 'editorial@yourdomain.com' },\n  'blog|HIGH': { primary: 'editorial@yourdomain.com', secondary: 'brand@yourdomain.com', legal: true, brand: true, sla: 8, channel: 'slack-email', escalation: 'legal@yourdomain.com' },\n  'blog|ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 2, channel: 'email', escalation: 'cmo@yourdomain.com' },\n  'product_page|LOW': { primary: 'editorial@yourdomain.com', secondary: null, legal: false, brand: true, sla: 24, channel: 'slack', escalation: 'editorial@yourdomain.com' },\n  'product_page|MEDIUM': { primary: 'editorial@yourdomain.com', secondary: 'brand@yourdomain.com', legal: false, brand: true, sla: 12, channel: 'slack-email', escalation: 'brand@yourdomain.com' },\n  'product_page|HIGH': { primary: 'brand@yourdomain.com', secondary: 'legal@yourdomain.com', legal: true, brand: true, sla: 6, channel: 'email', escalation: 'legal@yourdomain.com' },\n  'product_page|ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 2, channel: 'email', escalation: 'cmo@yourdomain.com' },\n  'paid_ad|LOW': { primary: 'brand@yourdomain.com', secondary: null, legal: false, brand: true, sla: 12, channel: 'slack', escalation: 'brand@yourdomain.com' },\n  'paid_ad|MEDIUM': { primary: 'brand@yourdomain.com', secondary: 'editorial@yourdomain.com', legal: false, brand: true, sla: 8, channel: 'slack-email', escalation: 'brand@yourdomain.com' },\n  'paid_ad|HIGH': { primary: 'legal@yourdomain.com', secondary: 'brand@yourdomain.com', legal: true, brand: true, sla: 4, channel: 'email', escalation: 'legal@yourdomain.com' },\n  'paid_ad|ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 1, channel: 'email', escalation: 'cmo@yourdomain.com' },\n  'customer_story|HIGH': { primary: 'legal@yourdomain.com', secondary: 'brand@yourdomain.com', legal: true, brand: true, sla: 6, channel: 'email', escalation: 'legal@yourdomain.com' },\n  'customer_story|ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 2, channel: 'email', escalation: 'cmo@yourdomain.com' },\n  'testimonial|MEDIUM': { primary: 'editorial@yourdomain.com', secondary: 'legal@yourdomain.com', legal: true, brand: true, sla: 12, channel: 'slack-email', escalation: 'legal@yourdomain.com' },\n  'testimonial|HIGH': { primary: 'legal@yourdomain.com', secondary: 'brand@yourdomain.com', legal: true, brand: true, sla: 6, channel: 'email', escalation: 'legal@yourdomain.com' },\n  'testimonial|ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 2, channel: 'email', escalation: 'cmo@yourdomain.com' }\n};\n\n// Default fallback\nconst defaultRoutes = {\n  'LOW': { primary: 'editorial@yourdomain.com', secondary: null, legal: false, brand: false, sla: 24, channel: 'slack', escalation: 'editorial@yourdomain.com' },\n  'MEDIUM': { primary: 'editorial@yourdomain.com', secondary: null, legal: false, brand: false, sla: 16, channel: 'slack-email', escalation: 'editorial@yourdomain.com' },\n  'HIGH': { primary: 'editorial@yourdomain.com', secondary: 'legal@yourdomain.com', legal: true, brand: true, sla: 8, channel: 'email', escalation: 'legal@yourdomain.com' },\n  'ESCALATE': { primary: 'legal@yourdomain.com', secondary: 'compliance@yourdomain.com', legal: true, brand: true, sla: 2, channel: 'email', escalation: 'cmo@yourdomain.com' }\n};\n\nconst key = `${item.content_type}|${item.risk_level}`;\nconst route = matrix[key] || defaultRoutes[item.risk_level];\n\n// Legal override\nif (item.legal_review_required && !route.legal) route.legal = true;\n\nconst reviewers = [route.primary].filter(Boolean);\nif (route.secondary) reviewers.push(route.secondary);\n\nconst reviewDeadline = route.sla > 0\n  ? new Date(Date.now() + route.sla * 3600 * 1000).toISOString()\n  : null;\n\nreturn {\n  json: {\n    ...item,\n    primary_reviewer: route.primary,\n    secondary_reviewer: route.secondary,\n    legal_required: route.legal,\n    brand_required: route.brand,\n    sla_hours: route.sla,\n    approval_channel: route.channel,\n    escalation_contact: route.escalation,\n    required_reviewers: reviewers,\n    review_deadline: reviewDeadline\n  }\n};"
+      },
+      "id": "node-009",
+      "name": "ROUTE: Determine Reviewers + SLA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 300],
+      "notes": "Stage 8: Looks up routing matrix. Sets primary/secondary reviewers, SLA, and escalation contact."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-low",
+              "leftValue": "={{ $json.risk_level }}",
+              "rightValue": "LOW",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-010",
+      "name": "IF: Risk Level = LOW?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2000, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-escalate",
+              "leftValue": "={{ $json.risk_level }}",
+              "rightValue": "ESCALATE",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-011",
+      "name": "IF: Risk Level = ESCALATE?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2000, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "// AUTO-APPROVE: LOW RISK\nconst item = $input.first().json;\nreturn {\n  json: {\n    ...item,\n    status: 'AUTO-APPROVED',\n    decision: 'APPROVE',\n    approval_status: 'APPROVED',\n    approved_at: new Date().toISOString(),\n    reviewer_email: 'automation@system',\n    sla_met: true\n  }\n};"
+      },
+      "id": "node-012",
+      "name": "ACTION: Auto-Approve (LOW Risk)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2240, 200],
+      "notes": "Stage 9A: Sets status=AUTO-APPROVED for low risk items."
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Submissions",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": ["content_id"]
+        },
+        "options": {}
+      },
+      "id": "node-013",
+      "name": "SHEETS: Update Row — Status + Risk Result",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2480, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth"
+        }
+      },
+      "notes": "Updates the Submissions row with risk scores, status, and decision fields."
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_CONTENT_READY_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '✅ *Content Auto-Approved*\\n\\n*Title:* ' + $json.title + '\\n*Content ID:* `' + $json.content_id + '`\\n*Content Type:* ' + $json.content_type + '\\n*Author:* ' + $json.author + '\\n\\n*Risk Score:* ' + $json.final_risk_score + '/100 — *LOW RISK*\\n\\nNo flags detected. Cleared for publishing.\\n_AI Content Risk Checker v' + $json.workflow_version + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-014",
+      "name": "SLACK: LOW Risk — Auto-Approve Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [2480, 160],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_RISK_REVIEW_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '🟡 *Content Review Required — MEDIUM RISK*\\n\\n*Title:* ' + $json.title + '\\n*Content ID:* `' + $json.content_id + '`\\n*Content Type:* ' + $json.content_type + ' | *Channel:* ' + $json.channel + '\\n*Author:* ' + $json.author + '\\n*Review Deadline:* ' + $json.review_deadline + '\\n\\n*Risk Score:* ' + $json.final_risk_score + '/100 — *MEDIUM RISK*\\n\\n*Risk Flags:* ' + ($json.risk_flags || []).map(f => f.flag_code).join(', ') + '\\n\\nPlease review within ' + $json.sla_hours + ' hours.\\n_AI Content Risk Checker v' + $json.workflow_version + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-015",
+      "name": "SLACK: MEDIUM Risk — Review Request",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [2240, 480],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_LEGAL_ESCALATION_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '🚨 *ESCALATION — Content Pipeline HALTED*\\n\\n*Title:* ' + $json.title + '\\n*Content ID:* `' + $json.content_id + '`\\n*Risk Score:* ' + $json.final_risk_score + '/100\\n*Hard Escalation Triggered:* ' + $json.hard_escalation_triggered + '\\n\\n*Critical Flags:*\\n' + ($json.risk_flags || []).filter(f => f.severity === 'CRITICAL').map(f => '• ' + f.flag_code + ' — ' + f.reason).join('\\n') + '\\n\\n*Status:* PIPELINE HALTED. Manual clearance required.\\n*Escalation Contact:* ' + $json.escalation_contact + '\\n_AI Content Risk Checker v' + $json.workflow_version + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-016",
+      "name": "SLACK: ESCALATION Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [2240, 640],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $vars.EMAIL_FROM || 'automation@yourdomain.com' }}",
+        "toEmail": "={{ $json.primary_reviewer }}",
+        "subject": "={{ '[Content Review Required] ' + $json.title + ' — ' + $json.risk_level + ' RISK (' + $json.content_id + ')' }}",
+        "emailType": "text",
+        "message": "={{ 'Content ID: ' + $json.content_id + '\\nTitle: ' + $json.title + '\\nRisk Level: ' + $json.risk_level + '\\nFinal Risk Score: ' + $json.final_risk_score + '/100\\nReview Deadline: ' + $json.review_deadline + '\\n\\nRisk Flags:\\n' + ($json.risk_flags || []).map(f => '• [' + f.severity + '] ' + f.flag_code + ' — ' + f.reason).join('\\n') + '\\n\\nRecommended Actions:\\n' + ($json.recommended_actions || []).map((a, i) => (i+1) + '. ' + a).join('\\n') + '\\n\\nApprove: ' + ($vars.N8N_BASE_URL || 'https://n8n.yourdomain.com') + '/webhook/content-risk-decision?content_id=' + $json.content_id + '&decision=APPROVE&reviewer_email=' + $json.primary_reviewer + '\\nRevise: ' + ($vars.N8N_BASE_URL || 'https://n8n.yourdomain.com') + '/webhook/content-risk-decision?content_id=' + $json.content_id + '&decision=REVISE&reviewer_email=' + $json.primary_reviewer + '\\nReject: ' + ($vars.N8N_BASE_URL || 'https://n8n.yourdomain.com') + '/webhook/content-risk-decision?content_id=' + $json.content_id + '&decision=REJECT&reviewer_email=' + $json.primary_reviewer }}",
+        "options": {}
+      },
+      "id": "node-017",
+      "name": "EMAIL: Review Request to Reviewer",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [2480, 480],
+      "credentials": {
+        "smtp": {
+          "id": "YOUR_SMTP_CREDENTIAL_ID",
+          "name": "SMTP Email"
+        }
+      },
+      "notes": "Sends review request email to primary_reviewer with decision links."
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "hours",
+        "resume": "webhook",
+        "webhookSuffix": "={{ 'content-risk-decision-' + $json.content_id }}"
+      },
+      "id": "node-018",
+      "name": "WAIT: Human Decision (SLA: {{sla_hours}}h)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [2720, 480],
+      "notes": "Stage 10: Waits for reviewer decision via webhook. Resume URL: /webhook/content-risk-decision-{content_id}. Timeout = SLA hours. On timeout → SLA breach path."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-approve",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "APPROVE",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-019",
+      "name": "IF: Decision = APPROVE?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2960, 480]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-revise",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "REVISE",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-020",
+      "name": "IF: Decision = REVISE?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2960, 640]
+    },
+    {
+      "parameters": {
+        "authentication": "apiKey",
+        "resource": "chat",
+        "operation": "message",
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-2024-08-06",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a senior content editor specializing in compliance-aware content revision. See rewrite-suggestion.txt system prompt."
+            },
+            {
+              "role": "user",
+              "content": "={{\n  JSON.stringify({\n    content_id: $json.content_id,\n    content_type: $json.content_type,\n    title: $json.title,\n    draft_text: $json.draft_text,\n    risk_flags: ($json.risk_flags || []).map(f => f.flag_code),\n    risk_level: $json.risk_level,\n    reviewer_notes: $json.reviewer_notes || ''\n  })\n}}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 2000,
+          "responseFormat": "json_object"
+        }
+      },
+      "id": "node-021",
+      "name": "AI: Rewrite Suggestions (GPT-4o)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [3200, 640],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      },
+      "notes": "Stage 12 (REVISE path): Generates rewrite suggestions using rewrite-suggestion.txt prompt."
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Incident Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "incident_id": "={{ 'INC-' + new Date().toISOString().replace(/[-T:]/g,'').substring(0,8) + '-' + String(Date.now()).slice(-4) }}",
+            "content_id": "={{ $json.content_id }}",
+            "incident_type": "={{ $json.risk_level === 'ESCALATE' ? 'ESCALATION' : 'RISK_REVIEW' }}",
+            "risk_level": "={{ $json.risk_level }}",
+            "final_risk_score": "={{ $json.final_risk_score }}",
+            "rule_based_score": "={{ $json.rule_based_score }}",
+            "ai_score": "={{ $json.ai_score }}",
+            "summary": "={{ 'Content reviewed. Decision: ' + ($json.decision || 'PENDING') + '. Risk Level: ' + $json.risk_level }}",
+            "flagged_patterns": "={{ ($json.risk_flags || []).map(f => f.flag_code).join('|') }}",
+            "flagged_by": "={{ $json.ai_error ? 'rules-engine' : 'rules-engine+ai-analysis' }}",
+            "review_owner": "={{ $json.primary_reviewer }}",
+            "reviewer_decision": "={{ $json.decision || '' }}",
+            "action_taken": "={{ $json.decision === 'REVISE' ? 'Rewrite suggestions generated and sent to author.' : $json.decision === 'APPROVE' ? 'Content approved for publishing.' : $json.decision === 'REJECT' ? 'Content rejected. Author notified.' : 'Escalated. Pipeline halted.' }}",
+            "escalation_status": "={{ $json.escalation_required ? 'ESCALATED' : 'NOT_ESCALATED' }}",
+            "sla_met": "={{ $json.sla_met !== undefined ? $json.sla_met : true }}",
+            "sla_hours": "={{ $json.sla_hours }}",
+            "workflow_version": "={{ $json.workflow_version }}",
+            "ai_error": "={{ $json.ai_error }}",
+            "hard_escalation_triggered": "={{ $json.hard_escalation_triggered }}",
+            "created_at": "={{ new Date().toISOString() }}",
+            "closed_at": "={{ $json.decision ? new Date().toISOString() : '' }}",
+            "notes": "={{ $json.workflow_notes || '' }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-022",
+      "name": "SHEETS: Log to Incident Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [3440, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth"
+        }
+      },
+      "notes": "Stage 11: Appends a row to the Incident Log tab for every terminal decision."
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_CONTENT_READY_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '🎉 *Content Approved — Ready for Publishing*\\n\\n*Title:* ' + $json.title + '\\n*Content ID:* `' + $json.content_id + '`\\n*Approved by:* ' + ($json.reviewer_email || $json.primary_reviewer) + '\\n*Risk Score:* ' + $json.final_risk_score + '/100 — ' + $json.risk_level + '\\n\\nThis content is cleared for publishing.\\n_AI Content Risk Checker v' + $json.workflow_version + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-023",
+      "name": "SLACK: Approval Confirmed",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [3200, 400],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_RISK_REVIEW_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '✏️ *Revision Required — Rewrite Suggestions Ready*\\n\\n*Title:* ' + $json.title + '\\n*Content ID:* `' + $json.content_id + '`\\n*Decision:* REVISE\\n*Reviewed by:* ' + ($json.reviewer_email || $json.primary_reviewer) + '\\n\\n*Flags:* ' + ($json.risk_flags || []).map(f => f.flag_code).join(', ') + '\\n\\nRewrite suggestions have been sent to the author: ' + $json.author + '\\n_AI Content Risk Checker v' + $json.workflow_version + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-024",
+      "name": "SLACK: Revision Required",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [3440, 640],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $vars.EMAIL_FROM || 'automation@yourdomain.com' }}",
+        "toEmail": "={{ $json.author }}",
+        "subject": "={{ '[Revision Required] ' + $json.title + ' — Please Update Your Draft (' + $json.content_id + ')' }}",
+        "emailType": "text",
+        "message": "={{ 'Your content draft requires revisions before approval.\\n\\nContent ID: ' + $json.content_id + '\\nTitle: ' + $json.title + '\\nReviewed by: ' + ($json.reviewer_email || $json.primary_reviewer) + '\\n\\nRisk Flags:\\n' + ($json.risk_flags || []).map(f => '• [' + f.severity + '] ' + f.flag_code + ' — ' + f.reason).join('\\n') + '\\n\\nRewrite suggestions are in the Google Sheet under your content ID.\\n\\nTo resubmit: update draft_text in the sheet and clear the status field. The workflow will reprocess automatically.' }}",
+        "options": {}
+      },
+      "id": "node-025",
+      "name": "EMAIL: Revision Required to Author",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [3680, 640],
+      "credentials": {
+        "smtp": {
+          "id": "YOUR_SMTP_CREDENTIAL_ID",
+          "name": "SMTP Email"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "SLACK_OPS_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '⚠️ *AUTOMATION ERROR*\\n\\nContent ID: `' + ($json.content_id || 'UNKNOWN') + '`\\nError: ' + ($json.error_reason || 'Unknown error') + '\\nAuthor: ' + ($json.author || 'Unknown') + '\\n\\nPlease check the Dead Letter Queue in the Google Sheet.\\n_AI Content Risk Checker v' + ($json.workflow_version || '1.0.0') + '_' }}",
+        "otherOptions": {}
+      },
+      "id": "node-026",
+      "name": "SLACK: Ops Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [800, 540],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack Bot Token"
+        }
+      },
+      "notes": "Stage 14: Error handler. Routes validation failures and system errors to #automation-ops."
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "DLQ",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "content_id": "={{ $json.content_id || 'UNKNOWN-' + Date.now() }}",
+            "error_reason": "={{ $json.error_reason || 'Unknown error' }}",
+            "author": "={{ $json.author || '' }}",
+            "status": "ERROR",
+            "logged_at": "={{ new Date().toISOString() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-027",
+      "name": "SHEETS: Log Error to DLQ",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [800, 680],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth"
+        }
+      },
+      "notes": "Logs failed items to the Dead Letter Queue (DLQ) tab for manual reprocessing."
+    }
+  ],
+  "connections": {
+    "TRIGGER: Manual Test": {
+      "main": [[{ "node": "NORMALIZE + VALIDATE: Payload", "type": "main", "index": 0 }]]
+    },
+    "TRIGGER: Google Sheets — New Row": {
+      "main": [[{ "node": "NORMALIZE + VALIDATE: Payload", "type": "main", "index": 0 }]]
+    },
+    "NORMALIZE + VALIDATE: Payload": {
+      "main": [[{ "node": "IF: Validation Failed?", "type": "main", "index": 0 }]]
+    },
+    "IF: Validation Failed?": {
+      "main": [
+        [{ "node": "SLACK: Ops Error Alert", "type": "main", "index": 0 }],
+        [{ "node": "SCORE: Rule-Based Risk Engine", "type": "main", "index": 0 }]
+      ]
+    },
+    "SLACK: Ops Error Alert": {
+      "main": [[{ "node": "SHEETS: Log Error to DLQ", "type": "main", "index": 0 }]]
+    },
+    "SCORE: Rule-Based Risk Engine": {
+      "main": [[{ "node": "AI: Risk Analysis (GPT-4o)", "type": "main", "index": 0 }]]
+    },
+    "AI: Risk Analysis (GPT-4o)": {
+      "main": [[{ "node": "PARSE: AI Response + Error Handling", "type": "main", "index": 0 }]]
+    },
+    "PARSE: AI Response + Error Handling": {
+      "main": [[{ "node": "CONSOLIDATE: Final Risk Score + Level", "type": "main", "index": 0 }]]
+    },
+    "CONSOLIDATE: Final Risk Score + Level": {
+      "main": [[{ "node": "ROUTE: Determine Reviewers + SLA", "type": "main", "index": 0 }]]
+    },
+    "ROUTE: Determine Reviewers + SLA": {
+      "main": [[{ "node": "IF: Risk Level = LOW?", "type": "main", "index": 0 }]]
+    },
+    "IF: Risk Level = LOW?": {
+      "main": [
+        [{ "node": "ACTION: Auto-Approve (LOW Risk)", "type": "main", "index": 0 }],
+        [{ "node": "IF: Risk Level = ESCALATE?", "type": "main", "index": 0 }]
+      ]
+    },
+    "ACTION: Auto-Approve (LOW Risk)": {
+      "main": [
+        [
+          { "node": "SLACK: LOW Risk — Auto-Approve Notification", "type": "main", "index": 0 },
+          { "node": "SHEETS: Update Row — Status + Risk Result", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "IF: Risk Level = ESCALATE?": {
+      "main": [
+        [{ "node": "SLACK: ESCALATION Alert", "type": "main", "index": 0 }],
+        [{ "node": "SLACK: MEDIUM Risk — Review Request", "type": "main", "index": 0 }]
+      ]
+    },
+    "SLACK: ESCALATION Alert": {
+      "main": [[{ "node": "SHEETS: Log to Incident Log", "type": "main", "index": 0 }]]
+    },
+    "SLACK: MEDIUM Risk — Review Request": {
+      "main": [[{ "node": "EMAIL: Review Request to Reviewer", "type": "main", "index": 0 }]]
+    },
+    "EMAIL: Review Request to Reviewer": {
+      "main": [[{ "node": "WAIT: Human Decision (SLA: {{sla_hours}}h)", "type": "main", "index": 0 }]]
+    },
+    "WAIT: Human Decision (SLA: {{sla_hours}}h)": {
+      "main": [[{ "node": "IF: Decision = APPROVE?", "type": "main", "index": 0 }]]
+    },
+    "IF: Decision = APPROVE?": {
+      "main": [
+        [
+          { "node": "SLACK: Approval Confirmed", "type": "main", "index": 0 },
+          { "node": "SHEETS: Log to Incident Log", "type": "main", "index": 0 }
+        ],
+        [{ "node": "IF: Decision = REVISE?", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF: Decision = REVISE?": {
+      "main": [
+        [{ "node": "AI: Rewrite Suggestions (GPT-4o)", "type": "main", "index": 0 }],
+        [{ "node": "SHEETS: Log to Incident Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "AI: Rewrite Suggestions (GPT-4o)": {
+      "main": [
+        [
+          { "node": "SLACK: Revision Required", "type": "main", "index": 0 },
+          { "node": "SHEETS: Log to Incident Log", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "SLACK: Revision Required": {
+      "main": [[{ "node": "EMAIL: Revision Required to Author", "type": "main", "index": 0 }]]
+    },
+    "SLACK: Approval Confirmed": {
+      "main": [[{ "node": "SHEETS: Update Row — Status + Risk Result", "type": "main", "index": 0 }]]
+    },
+    "SHEETS: Log to Incident Log": {
+      "main": [[{ "node": "SHEETS: Update Row — Status + Risk Result", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "",
+    "timezone": "UTC"
+  },
+  "staticData": null,
+  "tags": [
+    { "createdAt": "2024-06-15T00:00:00Z", "updatedAt": "2024-06-15T00:00:00Z", "id": "tag-001", "name": "content-governance" },
+    { "createdAt": "2024-06-15T00:00:00Z", "updatedAt": "2024-06-15T00:00:00Z", "id": "tag-002", "name": "risk-checker" },
+    { "createdAt": "2024-06-15T00:00:00Z", "updatedAt": "2024-06-15T00:00:00Z", "id": "tag-003", "name": "v1.0.0" }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2024-06-15T00:00:00Z",
+  "id": "wf-ai-content-risk-checker-v1",
+  "meta": {
+    "instanceId": "REPLACE_WITH_YOUR_N8N_INSTANCE_ID",
+    "templateId": "ai-content-risk-checker",
+    "templateCredsSetupCompleted": false
+  }
+}
